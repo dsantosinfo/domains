@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  # API Service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - DEBUG=true
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/domainsearch
+      - REDIS_URL=redis://redis:6379/0
+      - PYTHONPATH=/app:/app/app
+    # For development with hot-reload, uncomment the volume below:
+    # volumes:
+    #   - ./app:/app/app:z
+    depends_on:
+      - db
+      - redis
+    networks:
+      - domainsearch-network
+    restart: unless-stopped
+
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=domainsearch
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - domainsearch-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for caching and Celery
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - domainsearch-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Celery Worker (will be activated in Sprint 4)
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A app.workers.celery_app worker --loglevel=info
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/domainsearch
+      - REDIS_URL=redis://redis:6379/0
+      - PYTHONPATH=/app:/app/app
+    # For development with hot-reload, uncomment the volume below:
+    # volumes:
+    #   - ./app:/app/app:z
+    depends_on:
+      - redis
+      - db
+    networks:
+      - domainsearch-network
+    restart: unless-stopped
+    profiles:
+      - full  # Only start with --profile full
+
+networks:
+  domainsearch-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
